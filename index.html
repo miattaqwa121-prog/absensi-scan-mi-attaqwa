@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Scan Absensi - MI ATTAQWA 12</title>
+<style>
+  body { font-family: 'Inter', Arial, sans-serif; background: #f3f4f6; margin: 0; padding: 20px; }
+  .card { max-width: 420px; margin: 0 auto; background: white; border-radius: 16px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+  h2 { text-align: center; color: #1f2937; margin-top: 0; font-size: 18px; }
+  #qrReaderContainer { width: 100%; border-radius: 12px; overflow: hidden; }
+  .msg { text-align: center; padding: 20px; border-radius: 12px; margin-top: 12px; font-size: 14px; font-weight: bold; }
+  .msg.success { background: #d1fae5; color: #065f46; }
+  .msg.error { background: #fee2e2; color: #991b1b; }
+  .msg.info { background: #e0e7ff; color: #3730a3; }
+  .hint { text-align: center; font-size: 12px; color: #9ca3af; margin-top: 8px; }
+  button.retry { display: block; margin: 12px auto 0; padding: 10px 20px; background: #4F46E5; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h2 id="titleText">Memuat...</h2>
+  <div id="qrReaderContainer"></div>
+  <div id="msgBox"></div>
+</div>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+  // ===== BACA PARAMETER DARI URL =====
+  // Contoh URL: https://USERNAME.github.io/repo/?exec=EXEC_URL&token=xxx&mode=guru&tipe=masuk
+  var params = new URLSearchParams(window.location.search);
+  var EXEC_URL = params.get('exec') || '';
+  var TOKEN = params.get('token') || '';
+  var MODE = params.get('mode') || '';   // 'guru' | 'siswa'
+  var TIPE = params.get('tipe') || '';   // 'masuk' | 'pulang' (khusus guru)
+
+  var html5QrCode = null;
+  var jsonpCounter = 0;
+
+  function setTitle() {
+    var t = 'Scan QR';
+    if (MODE === 'guru') t = 'Scan QR Guru - Absen ' + (TIPE === 'masuk' ? 'Masuk' : 'Pulang');
+    else if (MODE === 'siswa') t = 'Scan QR Siswa - Absen Hadir';
+    document.getElementById('titleText').textContent = t;
+  }
+
+  function showMsg(type, text) {
+    document.getElementById('msgBox').innerHTML =
+      '<div class="msg ' + type + '">' + text + '</div>';
+  }
+
+  function init() {
+    setTitle();
+    if (!EXEC_URL || !TOKEN || !MODE) {
+      showMsg('error', 'Parameter tidak lengkap. Buka halaman ini lewat menu Scan QR di aplikasi absensi.');
+      return;
+    }
+    startScanner();
+  }
+
+  function startScanner() {
+    html5QrCode = new Html5Qrcode('qrReaderContainer');
+    html5QrCode.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: 250 },
+      function(decodedText) {
+        html5QrCode.pause();
+        kirimAbsen(decodedText.trim());
+      },
+      function() { /* abaikan error per-frame */ }
+    ).catch(function(err) {
+      var name = err && err.name ? err.name : '';
+      var pesan = 'Tidak bisa mengakses kamera.';
+      if (name === 'NotAllowedError') pesan = 'Izin kamera ditolak. Cek setting izin kamera di browser HP Anda untuk situs ini, lalu refresh halaman.';
+      else if (name === 'NotFoundError') pesan = 'Kamera tidak ditemukan di perangkat ini.';
+      else if (name === 'NotReadableError') pesan = 'Kamera sedang dipakai aplikasi lain. Tutup aplikasi lain lalu coba lagi.';
+      showMsg('error', pesan);
+    });
+  }
+
+  // ===== KIRIM HASIL SCAN KE APPS SCRIPT LEWAT JSONP =====
+  // (BUKAN fetch(), supaya tidak kena batasan CORS Apps Script)
+  function kirimAbsen(idHasilScan) {
+    showMsg('info', 'Memproses...');
+    var callbackName = 'jsonpCallback_' + (jsonpCounter++);
+
+    window[callbackName] = function(result) {
+      delete window[callbackName];
+      document.body.removeChild(script);
+      if (result && result.success) {
+        showMsg('success', '✅ ' + (result.message || 'Berhasil.'));
+        setTimeout(function() {
+          if (window.opener) { window.close(); }
+          else { location.reload(); }
+        }, 1800);
+      } else {
+        showMsg('error', '❌ ' + (result ? result.message : 'Gagal memproses absen.') +
+          '<br><button class="retry" onclick="retryScan()">Scan Lagi</button>');
+      }
+    };
+
+    var url = EXEC_URL + '?page=api_absen_qr'
+      + '&token=' + encodeURIComponent(TOKEN)
+      + '&mode=' + encodeURIComponent(MODE)
+      + '&tipe=' + encodeURIComponent(TIPE)
+      + '&id=' + encodeURIComponent(idHasilScan)
+      + '&callback=' + callbackName;
+
+    var script = document.createElement('script');
+    script.src = url;
+    script.onerror = function() {
+      delete window[callbackName];
+      showMsg('error', 'Gagal terhubung ke server. Cek koneksi internet.<br><button class="retry" onclick="retryScan()">Coba Lagi</button>');
+    };
+    document.body.appendChild(script);
+  }
+
+  function retryScan() {
+    document.getElementById('msgBox').innerHTML = '';
+    if (html5QrCode) html5QrCode.resume();
+    else startScanner();
+  }
+
+  init();
+</script>
+
+</body>
+</html>
